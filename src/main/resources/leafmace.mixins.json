@@ -2,6 +2,6 @@
   "required": true,
   "package": "com.leafmace.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["OptionsMixin", "MinecraftInvoker", "KeyMappingMixin"],
+  "client": ["OptionsMixin", "MinecraftInvoker", "KeyMappingMixin", "MouseHandlerMixin"],
   "injectors": { "defaultRequire": 1 }
 }
