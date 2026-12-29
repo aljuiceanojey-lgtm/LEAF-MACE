@@ -14,7 +14,6 @@ public final class Aim {
     private static double lastY = Double.NaN;
     private static LivingEntity target;
     private static Vec3 velocity = Vec3.ZERO, lead = Vec3.ZERO;
-    private static long lastFrame;
 
     public static void reset() {
         launched = false;
@@ -57,14 +56,13 @@ public final class Aim {
         target = found;
         if (target == null) return;
 
-        // Smoothed target speed, so jittery movement does not shake the aim
+        // Average target speed, used only for prediction
         Vec3 moved = new Vec3(target.getX() - target.xo, target.getY() - target.yo,
                 target.getZ() - target.zo);
         velocity = velocity.scale(0.6).add(moved.scale(0.4));
         lead = Feature.PREDICTION.enabled ? predict(mc) : Vec3.ZERO;
     }
 
-    /** Simulate your fall until you are close enough, then lead the target by that time. */
     private static Vec3 predict(Minecraft mc) {
         Vec3 me = mc.player.getEyePosition();
         Vec3 mine = mc.player.getDeltaMovement();
@@ -81,11 +79,8 @@ public final class Aim {
         return result.length() > 6 ? result.normalize().scale(6) : result;
     }
 
-    /** Runs every frame so the camera moves smoothly. */
+    /** Runs every frame and locks straight onto the target. */
     public static void frame(Minecraft mc) {
-        long now = System.nanoTime();
-        double dt = Math.min((now - lastFrame) / 1e9, 0.05);
-        lastFrame = now;
         if (mc.player == null || mc.screen != null || target == null || !target.isAlive()) return;
 
         float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(true);
@@ -94,10 +89,7 @@ public final class Aim {
         float yaw = (float) Math.toDegrees(Math.atan2(d.z, d.x)) - 90;
         float pitch = (float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z)));
 
-        float smooth = (float) (1 - Math.exp(-dt * 18));
-        mc.player.setYRot(mc.player.getYRot()
-                + Mth.wrapDegrees(yaw - mc.player.getYRot()) * smooth);
-        mc.player.setXRot(Mth.clamp(mc.player.getXRot()
-                + (pitch - mc.player.getXRot()) * smooth, -90, 90));
+        mc.player.setYRot(mc.player.getYRot() + Mth.wrapDegrees(yaw - mc.player.getYRot()));
+        mc.player.setXRot(Mth.clamp(pitch, -90, 90));
     }
 }
