@@ -14,7 +14,7 @@ import java.util.Random;
 
 public class LeafMenuScreen extends Screen {
     private static final String[] TABS = {"Settings", "Combo"};
-    private static final String[] SETTINGS = {"FPS Display", "Coordinates", "Menu Sounds", "Close"};
+    private static final String[] SETTINGS = {"FPS Display", "Coordinates", "Menu Sounds", "Target", "Close"};
     private static int tab = 0;
 
     private final float[] hover = new float[2 + Math.max(SETTINGS.length, Feature.values().length)];
@@ -166,8 +166,10 @@ public class LeafMenuScreen extends Screen {
         }
 
         int row = i - 2;
-        if (tab == 0 && row == 3) {
-            Smooth.text(g, SETTINGS[row], bx + (bw - Smooth.textWidth(SETTINGS[row], size)) / 2,
+        if (tab == 0 && row >= 3) {
+            String text = row == 4 ? "Close"
+                    : "Target: " + (LeafMaceClient.mobsOnly ? "Mob Only" : "Player Only");
+            Smooth.text(g, text, bx + (bw - Smooth.textWidth(text, size)) / 2,
                     middle, size, textColor);
             return;
         }
@@ -224,7 +226,8 @@ public class LeafMenuScreen extends Screen {
                 if (row == 0) LeafMaceClient.showFps = !LeafMaceClient.showFps;
                 if (row == 1) LeafMaceClient.showCoords = !LeafMaceClient.showCoords;
                 if (row == 2) LeafMaceClient.sounds = !LeafMaceClient.sounds;
-                if (row == 3) onClose();
+                if (row == 3) LeafMaceClient.mobsOnly = !LeafMaceClient.mobsOnly;
+                if (row == 4) onClose();
             } else {
                 Feature f = Feature.values()[row];
                 if (inside(keyBox(b), mx, my)) listening = f;
@@ -271,14 +274,14 @@ public class LeafMenuScreen extends Screen {
         return false;
     }
 
-    /** x, y, width, height of a button. */
+    /** x, y, width, height ng button. */
     private int[] rect(int i, int y) {
         if (i < 2) {
             return new int[]{px + (int) (22 * s), y + (int) ((108 + i * 68) * s),
                     (int) (164 * s), (int) (54 * s)};
         }
-        return new int[]{px + (int) (232 * s), y + (int) ((104 + (i - 2) * 69) * s),
-                (int) (462 * s), (int) (58 * s)};
+        return new int[]{px + (int) (232 * s), y + (int) ((104 + (i - 2) * 58) * s),
+                (int) (462 * s), (int) (50 * s)};
     }
 
     private int[] keyBox(int[] b) {
