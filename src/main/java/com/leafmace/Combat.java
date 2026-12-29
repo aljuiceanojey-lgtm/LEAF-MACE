@@ -20,7 +20,8 @@ public final class Combat {
     private static final double REACH = 3.0;
     private static final int PEARL_DELAY = 2;
 
-    private enum Step { IDLE, SPEAR_LEAVE, PEARL_TURN, PEARL_WAIT, STUN_MACE, RESTORE }
+    private enum Step { IDLE, SPEAR_LEAVE, PEARL_TURN, PEARL_WAIT, STUN_MACE,
+        DIVE, DIVE_MACE, RESTORE }
 
     private static Step step = Step.IDLE;
     private static int previous, wait, cooldown;
@@ -59,6 +60,7 @@ public final class Combat {
 
     public static void tick(Minecraft mc) {
         if (mc.player == null || mc.level == null || mc.gameMode == null || mc.screen != null) {
+            if (step == Step.DIVE) mc.options.keyUse.setDown(false);
             step = Step.IDLE;
             spearPressed = pearlPressed = false;
             Aim.reset();
@@ -82,7 +84,7 @@ public final class Combat {
             spearPressed = false;
             startSpear(mc, inv);
         } else if (falling(mc.player)) {
-            if (cooldown == 0) autoMace(mc, inv);
+            if (cooldown == 0 && !startDive(mc, inv)) autoMace(mc, inv);
         } else {
             autoSword(mc, inv);
         }
@@ -126,11 +128,77 @@ public final class Combat {
                 }
                 step = Step.RESTORE;
             }
+            case DIVE -> {
+                double distance = victim.getBoundingBox()
+                        .distanceToSqr(mc.player.getEyePosition());
+                boolean cancel = !victim.isAlive() || Aim.target() != victim
+                        || mc.player.onGround() || --wait <= 0;
+                boolean spearHit = victim.hurtTime > 0 && distance <= 36;
+                // Too close for a spear (under about 2 blocks): go to the mace
+                if (cancel || spearHit || distance <= 4.8) {
+                    mc.options.keyUse.setDown(false);
+                    int mace = find(inv, s -> s.is(Items.MACE));
+                    select(mc, mace < 0 ? previous : mace);
+                    wait = 20;
+                    step = cancel || mace < 0 ? Step.IDLE : Step.DIVE_MACE;
+                } else {
+                    mc.options.keyUse.setDown(true);
+                }
+            }
+            case DIVE_MACE -> {
+                if (!victim.isAlive() || mc.player.onGround() || victim.isBlocking() || --wait <= 0) {
+                    step = Step.IDLE; // a shield is handled by Auto Stun Slam
+                } else if (inReach(mc, victim) && facing(mc, victim)) {
+                    hit(mc, victim);
+                    cooldown = 15;
+                    step = Step.IDLE;
+                }
+            }
             default -> {
                 select(mc, previous);
                 step = Step.IDLE;
             }
         }
+    }
+
+    /** Starts holding the spear early enough that it is ready when you arrive. */
+    private static boolean startDive(Minecraft mc, Inventory inv) {
+        LivingEntity target = Aim.target();
+        if (!Feature.SPEAR_DIVE.enabled || target == null || target.isBlocking()
+                || target.hurtTime > 0 || mc.player.getDeltaMovement().y >= 0) return false;
+
+        int spear = find(inv, s -> path(s).endsWith("_spear"));
+        if (spear < 0 || find(inv, s -> s.is(Items.MACE)) < 0) return false;
+
+        double dx = target.getX() - mc.player.getX(), dz = target.getZ() - mc.player.getZ();
+        if (Math.hypot(dx, dz) > 8) return false;
+
+        double y = mc.player.getEyeY();
+        double vy = mc.player.getDeltaMovement().y;
+        int ticks = 0;
+        while (ticks < 60 && y > target.getBoundingBox().maxY + 4) {
+            y += vy;
+            vy = (vy - 0.08) * 0.98;
+            ticks++;
+        }
+        int charge = chargeTicks(path(inv.getItem(spear)));
+        if (ticks < charge - 3 || ticks > charge + 3) return false;
+
+        previous = inv.getSelectedSlot();
+        select(mc, spear);
+        mc.options.keyUse.setDown(true);
+        victim = target;
+        wait = 40;
+        step = Step.DIVE;
+        return true;
+    }
+
+    private static int chargeTicks(String spear) {
+        if (spear.startsWith("netherite")) return 8;
+        if (spear.startsWith("diamond")) return 10;
+        if (spear.startsWith("iron")) return 12;
+        if (spear.startsWith("copper")) return 13;
+        return 15;
     }
 
     private static void startSpear(Minecraft mc, Inventory inv) {
@@ -168,11 +236,7 @@ public final class Combat {
 
         LivingEntity target = Aim.find(mc, REACH);
         int mace = find(inv, s -> s.is(Items.MACE));
-        if (target == null || mace < 0) return;
-
-        Vec3 toTarget = target.getBoundingBox().getCenter()
-                .subtract(mc.player.getEyePosition()).normalize();
-        if (mc.player.getViewVector(1).dot(toTarget) < 0.5) return;
+        if (target == null || mace < 0 || !facing(mc, target)) return;
 
         previous = inv.getSelectedSlot();
         if (target.isBlocking()) {
@@ -202,6 +266,12 @@ public final class Combat {
 
         if (inv.getSelectedSlot() != sword) select(mc, sword);
         else if (mc.player.getAttackStrengthScale(0) >= 1) hit(mc, target);
+    }
+
+    private static boolean facing(Minecraft mc, LivingEntity target) {
+        Vec3 toTarget = target.getBoundingBox().getCenter()
+                .subtract(mc.player.getEyePosition()).normalize();
+        return mc.player.getViewVector(1).dot(toTarget) >= 0.5;
     }
 
     private static boolean inReach(Minecraft mc, LivingEntity target) {
