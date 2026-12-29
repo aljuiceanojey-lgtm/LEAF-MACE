@@ -13,13 +13,15 @@ import net.minecraft.sounds.SoundEvents;
 import java.util.Random;
 
 public class LeafMenuScreen extends Screen {
-    private static final String[] TABS = {"Settings", "Combo"};
-    private static final String[] SETTINGS = {"FPS Display", "Coordinates", "Menu Sounds", "Target", "Close"};
+    private static final String[] TABS = {"Settings", "Combo", "HUD"};
+    private static final Setting[] HUD = {Setting.FPS, Setting.COORDS, Setting.HIT_FLOW,
+            Setting.MACE_BURST, Setting.NIGHT_VISION, Setting.BLACK_HOLE};
     private static int tab = 0;
 
-    private final float[] hover = new float[2 + Math.max(SETTINGS.length, Feature.values().length)];
-    private final boolean[] wasHovered = new boolean[hover.length];
-    private final float[] knob = new float[3 + Feature.values().length];
+    private final float[] hover = new float[16];
+    private final boolean[] wasHovered = new boolean[16];
+    private final float[] settingKnob = new float[Setting.values().length];
+    private final float[] featureKnob = new float[Feature.values().length];
     private final long start = System.nanoTime();
     private long last = start;
     private float slide, blur;
@@ -31,7 +33,8 @@ public class LeafMenuScreen extends Screen {
 
     public LeafMenuScreen() {
         super(Component.literal("LEAF MACE"));
-        for (int i = 0; i < knob.length; i++) knob[i] = isOn(i) ? 1 : 0;
+        for (Setting x : Setting.values()) settingKnob[x.ordinal()] = x.on ? 1 : 0;
+        for (Feature f : Feature.values()) featureKnob[f.ordinal()] = f.enabled ? 1 : 0;
     }
 
     public float blurAmount() {
@@ -44,7 +47,7 @@ public class LeafMenuScreen extends Screen {
         int fh = minecraft.getWindow().getHeight();
         s = Math.min(fw / 960f, fh / 600f);
         pw = (int) (720 * s);
-        ph = (int) (500 * s);
+        ph = (int) (520 * s);
         px = (fw - pw) / 2;
         py = (fh - ph) / 2;
         if (!openSoundPlayed) {
@@ -74,8 +77,7 @@ public class LeafMenuScreen extends Screen {
 
         float ease = ease();
         float guiScale = (float) minecraft.getWindow().getGuiScale();
-        double mx = mouseX * guiScale;
-        double my = mouseY * guiScale;
+        double mx = mouseX * guiScale, my = mouseY * guiScale;
         int y = panelY();
         int radius = (int) (26 * s);
 
@@ -86,21 +88,20 @@ public class LeafMenuScreen extends Screen {
         drawSky(g, y, ease, (now - start) / 1e9f);
         Smooth.outline(g, px, y, pw, ph, radius, fade(0x55FFFFFF, ease));
 
-        String title = "LEAF MACE";
         int titleSize = (int) (40 * s);
-        Smooth.text(g, title, px + (pw - Smooth.textWidth(title, titleSize)) / 2,
+        Smooth.text(g, "LEAF MACE", px + (pw - Smooth.textWidth("LEAF MACE", titleSize)) / 2,
                 y + (int) (48 * s), titleSize, fade(0xFFFFFFFF, ease));
         g.fill(px + (int) (24 * s), y + (int) (86 * s),
                 px + pw - (int) (24 * s), y + (int) (86 * s) + 1, fade(0x55FFFFFF, ease));
         g.fill(px + (int) (206 * s), y + (int) (104 * s),
                 px + (int) (206 * s) + 1, y + ph - (int) (24 * s), fade(0x44FFFFFF, ease));
 
-        for (int i = 0; i < 2 + rows(); i++) drawButton(g, i, y, mx, my, dt, ease);
+        for (int i = 0; i < TABS.length + rows(); i++) drawButton(g, i, y, mx, my, dt, ease);
 
         if (tab == 1) {
             String hint = listening != null ? "Press a key or mouse button (Esc = none)"
                     : "Click a key box to set the keybind";
-            Smooth.text(g, hint, rect(2, y)[0], y + (int) (464 * s), (int) (15 * s),
+            Smooth.text(g, hint, rect(3, y)[0], y + (int) (496 * s), (int) (15 * s),
                     fade(0xAAFFFFFF, ease));
         }
         g.pose().popMatrix();
@@ -130,10 +131,8 @@ public class LeafMenuScreen extends Screen {
             float time = t * (0.26f + i * 0.03f) + i * 0.37f;
             float p = time % 1f;
             Random path = new Random((int) time * 31L + i);
-            int startX = px + (int) (path.nextFloat() * pw * 1.4f);
-            int startY = y - len / 2 + (int) (path.nextFloat() * ph * 0.5f);
-            int x = startX - (int) (p * pw * 0.9f);
-            int sy = startY + (int) (p * pw * 0.45f);
+            int x = px + (int) (path.nextFloat() * pw * 1.4f) - (int) (p * pw * 0.9f);
+            int sy = y - len / 2 + (int) (path.nextFloat() * ph * 0.5f) + (int) (p * pw * 0.45f);
             Smooth.streak(g, x, sy, len, fade(0xFFFFFFFF, ease * (float) Math.sin(p * Math.PI)));
         }
         g.disableScissor();
@@ -148,7 +147,7 @@ public class LeafMenuScreen extends Screen {
         wasHovered[i] = over;
         hover[i] += ((over ? 1 : 0) - hover[i]) * Math.min(1, dt * 14);
 
-        boolean selected = i < 2 && tab == i;
+        boolean selected = i < TABS.length && tab == i;
         int grow = (int) (4 * s * hover[i]);
         int radius = (int) (14 * s);
         int alpha = selected ? 0xEE : 0x22 + (int) (0x2E * hover[i]);
@@ -156,44 +155,50 @@ public class LeafMenuScreen extends Screen {
         Smooth.rect(g, bx - grow, by, bw + grow * 2, bh, radius, fade((alpha << 24) | 0xFFFFFF, ease));
         Smooth.outline(g, bx - grow, by, bw + grow * 2, bh, radius, fade(0x44FFFFFF, ease));
 
-        int size = (int) (20 * s);
+        int size = (int) (19 * s);
         int middle = by + bh / 2;
-        if (i < 2) {
+        if (i < TABS.length) {
             int icon = (int) (26 * s);
             Icons.draw(g, i, bx + (int) (16 * s), middle - icon / 2, icon, textColor);
             Smooth.text(g, TABS[i], bx + (int) (54 * s), middle, size, textColor);
             return;
         }
 
-        int row = i - 2;
-        if (tab == 0 && row >= 3) {
-            String text = row == 4 ? "Close"
-                    : "Target: " + (LeafMaceClient.mobsOnly ? "Mob Only" : "Player Only");
-            Smooth.text(g, text, bx + (bw - Smooth.textWidth(text, size)) / 2,
-                    middle, size, textColor);
-            return;
-        }
-        String label = tab == 0 ? SETTINGS[row] : Feature.values()[row].label;
-        Smooth.text(g, label, bx + (int) (20 * s), middle, size, textColor);
-        drawSwitch(g, tab == 0 ? row : 3 + row, b, dt, ease);
-
-        if (tab == 1) {
+        int row = i - TABS.length;
+        if (tab == 0 && row > 0) {
+            center(g, row == 2 ? "Close"
+                    : "Target: " + (LeafMaceClient.mobsOnly ? "Mob Only" : "Player Only"),
+                    b, size, textColor);
+        } else if (tab == 2 && row == HUD.length) {
+            center(g, "Edit HUD", b, size, textColor);
+        } else if (tab == 1) {
             Feature f = Feature.values()[row];
+            Smooth.text(g, f.label, bx + (int) (20 * s), middle, size, textColor);
+            drawSwitch(g, featureKnob, row, f.enabled, b, dt, ease);
+
             String name = listening == f ? "..." : f.key == InputConstants.UNKNOWN
                     ? "NONE" : f.key.getDisplayName().getString();
             int[] k = keyBox(b);
-            int small = (int) (16 * s);
             Smooth.rect(g, k[0], k[1], k[2], k[3], (int) (10 * s),
                     fade(listening == f ? 0x88FFFFFF : 0x99000000, ease));
             Smooth.outline(g, k[0], k[1], k[2], k[3], (int) (10 * s), fade(0x88FFFFFF, ease));
-            Smooth.text(g, name, k[0] + (k[2] - Smooth.textWidth(name, small)) / 2,
-                    middle, small, textColor);
+            center(g, name, k, (int) (16 * s), textColor);
+        } else {
+            Setting x = tab == 0 ? Setting.SOUNDS : HUD[row];
+            Smooth.text(g, x.label, bx + (int) (20 * s), middle, size, textColor);
+            drawSwitch(g, settingKnob, x.ordinal(), x.on, b, dt, ease);
         }
     }
 
-    private void drawSwitch(GuiGraphics g, int index, int[] b, float dt, float ease) {
-        knob[index] += ((isOn(index) ? 1 : 0) - knob[index]) * Math.min(1, dt * 14);
-        int tw = (int) (50 * s), th = (int) (26 * s);
+    private void center(GuiGraphics g, String text, int[] b, int size, int color) {
+        Smooth.text(g, text, b[0] + (b[2] - Smooth.textWidth(text, size)) / 2,
+                b[1] + b[3] / 2, size, color);
+    }
+
+    private void drawSwitch(GuiGraphics g, float[] knob, int index, boolean on,
+                            int[] b, float dt, float ease) {
+        knob[index] += ((on ? 1 : 0) - knob[index]) * Math.min(1, dt * 14);
+        int tw = (int) (50 * s), th = (int) (24 * s);
         int tx = b[0] + b[2] - tw - (int) (18 * s), ty = b[1] + (b[3] - th) / 2;
         int shade = 0x44 + (int) ((0xFF - 0x44) * clamp(knob[index]));
         Smooth.rect(g, tx, ty, tw, th, th / 2, fade(0xFF000000 | shade * 0x010101, ease));
@@ -216,24 +221,26 @@ public class LeafMenuScreen extends Screen {
         double mx = event.x() * scale, my = event.y() * scale;
         int y = panelY();
 
-        for (int i = 0; i < 2 + rows(); i++) {
+        for (int i = 0; i < TABS.length + rows(); i++) {
             int[] b = rect(i, y);
             if (!inside(b, mx, my)) continue;
-            int row = i - 2;
-            if (i < 2) {
+            int row = i - TABS.length;
+            play(SoundEvents.UI_BUTTON_CLICK.value(), 1.1f, 0.8f);
+            if (i < TABS.length) {
                 tab = i;
             } else if (tab == 0) {
-                if (row == 0) LeafMaceClient.showFps = !LeafMaceClient.showFps;
-                if (row == 1) LeafMaceClient.showCoords = !LeafMaceClient.showCoords;
-                if (row == 2) LeafMaceClient.sounds = !LeafMaceClient.sounds;
-                if (row == 3) LeafMaceClient.mobsOnly = !LeafMaceClient.mobsOnly;
-                if (row == 4) onClose();
-            } else {
+                if (row == 0) Setting.SOUNDS.on = !Setting.SOUNDS.on;
+                if (row == 1) LeafMaceClient.mobsOnly = !LeafMaceClient.mobsOnly;
+                if (row == 2) onClose();
+            } else if (tab == 1) {
                 Feature f = Feature.values()[row];
                 if (inside(keyBox(b), mx, my)) listening = f;
                 else f.enabled = !f.enabled;
+            } else if (row == HUD.length) {
+                minecraft.setScreen(new HudEditScreen());
+            } else {
+                HUD[row].on = !HUD[row].on;
             }
-            play(SoundEvents.UI_BUTTON_CLICK.value(), 1.1f, 0.8f);
             LeafMaceClient.save();
             return true;
         }
@@ -274,18 +281,17 @@ public class LeafMenuScreen extends Screen {
         return false;
     }
 
-    /** x, y, width, height ng button. */
     private int[] rect(int i, int y) {
-        if (i < 2) {
+        if (i < TABS.length) {
             return new int[]{px + (int) (22 * s), y + (int) ((108 + i * 68) * s),
                     (int) (164 * s), (int) (54 * s)};
         }
-        return new int[]{px + (int) (232 * s), y + (int) ((104 + (i - 2) * 58) * s),
-                (int) (462 * s), (int) (50 * s)};
+        return new int[]{px + (int) (232 * s), y + (int) ((102 + (i - TABS.length) * 54) * s),
+                (int) (462 * s), (int) (46 * s)};
     }
 
     private int[] keyBox(int[] b) {
-        int w = (int) (130 * s), h = (int) (36 * s);
+        int w = (int) (130 * s), h = (int) (34 * s);
         return new int[]{b[0] + b[2] - w - (int) (84 * s), b[1] + (b[3] - h) / 2, w, h};
     }
 
@@ -293,23 +299,16 @@ public class LeafMenuScreen extends Screen {
         return mx >= b[0] && mx < b[0] + b[2] && my >= b[1] && my < b[1] + b[3];
     }
 
-    private int rows() { return tab == 0 ? SETTINGS.length : Feature.values().length; }
+    private int rows() {
+        return tab == 0 ? 3 : tab == 1 ? Feature.values().length : HUD.length + 1;
+    }
 
     private float ease() { return 1 - (float) Math.pow(1 - slide, 3); }
 
     private int panelY() { return py + (int) ((1 - ease()) * 220 * s); }
 
-    private static boolean isOn(int i) {
-        return switch (i) {
-            case 0 -> LeafMaceClient.showFps;
-            case 1 -> LeafMaceClient.showCoords;
-            case 2 -> LeafMaceClient.sounds;
-            default -> Feature.values()[i - 3].enabled;
-        };
-    }
-
     private void play(SoundEvent sound, float pitch, float volume) {
-        if (LeafMaceClient.sounds) {
+        if (Setting.SOUNDS.on) {
             minecraft.getSoundManager().play(SimpleSoundInstance.forUI(sound, pitch, volume));
         }
     }
