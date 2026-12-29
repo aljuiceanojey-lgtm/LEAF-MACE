@@ -1,0 +1,24 @@
+name: Build
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.2.1
+      - name: Download smooth font (Poppins, OFL license)
+        run: |
+          mkdir -p src/main/resources/assets/leafmace/font
+          curl -fL -o src/main/resources/assets/leafmace/font/ui.ttf https://github.com/google/fonts/raw/main/ofl/poppins/Poppins-SemiBold.ttf
+      - run: gradle build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeafMace
+          path: build/libs/*.jar
