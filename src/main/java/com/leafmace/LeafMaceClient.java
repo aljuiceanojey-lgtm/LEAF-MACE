@@ -32,7 +32,7 @@ public class LeafMaceClient implements ClientModInitializer {
         menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.leafmace.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, category));
 
-        ClientTickEvents.START_CLIENT_TICK.register(EasySpear::tick);
+        ClientTickEvents.START_CLIENT_TICK.register(Combat::tick);
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (menuKey.consumeClick()) {
                 if (client.screen == null) client.setScreen(new LeafMenuScreen());
@@ -52,8 +52,10 @@ public class LeafMaceClient implements ClientModInitializer {
         p.setProperty("fps", String.valueOf(showFps));
         p.setProperty("coords", String.valueOf(showCoords));
         p.setProperty("sounds", String.valueOf(sounds));
-        p.setProperty("spear", String.valueOf(EasySpear.enabled));
-        p.setProperty("spearKey", EasySpear.key.getName());
+        for (Feature f : Feature.values()) {
+            p.setProperty(f.name() + ".on", String.valueOf(f.enabled));
+            p.setProperty(f.name() + ".key", f.key.getName());
+        }
         try (Writer out = Files.newBufferedWriter(file())) {
             p.store(out, "LEAF MACE");
         } catch (IOException e) {
@@ -69,9 +71,12 @@ public class LeafMaceClient implements ClientModInitializer {
             showFps = Boolean.parseBoolean(p.getProperty("fps", "false"));
             showCoords = Boolean.parseBoolean(p.getProperty("coords", "false"));
             sounds = Boolean.parseBoolean(p.getProperty("sounds", "true"));
-            EasySpear.enabled = Boolean.parseBoolean(p.getProperty("spear", "true"));
-            EasySpear.key = InputConstants.getKey(
-                    p.getProperty("spearKey", InputConstants.UNKNOWN.getName()));
+            for (Feature f : Feature.values()) {
+                f.enabled = Boolean.parseBoolean(
+                        p.getProperty(f.name() + ".on", String.valueOf(f.enabled)));
+                f.key = InputConstants.getKey(
+                        p.getProperty(f.name() + ".key", InputConstants.UNKNOWN.getName()));
+            }
         } catch (IOException | IllegalArgumentException e) {
             e.printStackTrace();
         }
@@ -92,6 +97,11 @@ public class LeafMaceClient implements ClientModInitializer {
         if (showCoords) {
             hudLine(g, "XYZ " + mc.player.getBlockX() + "  " + mc.player.getBlockY()
                     + "  " + mc.player.getBlockZ(), y);
+            y += 44;
+        }
+        if ((Feature.AUTO_MACE.enabled || Feature.STUN_SLAM.enabled) && Combat.falling(mc.player)) {
+            long hearts = Math.round(Combat.smashDamage(mc.player.fallDistance) / 2);
+            hudLine(g, "Smash ~" + hearts + " hearts", y);
         }
         g.pose().popMatrix();
     }
