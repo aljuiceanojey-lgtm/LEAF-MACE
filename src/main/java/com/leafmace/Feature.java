@@ -7,8 +7,9 @@ public enum Feature {
     PEARL_CATCH("Pearl Catch", true),
     STUN_SLAM("Auto Stun Slam", false),
     AUTO_MACE("Auto Mace", false),
-    SPEAR_OPENER("Spear Opener", false),
-    AIMBOT("Aimbot", false);
+    AUTO_SWORD("Auto Sword", false),
+    AIMBOT("Aimbot", false),
+    PREDICTION("Aim Prediction", true);
 
     public final String label;
     public boolean enabled;
