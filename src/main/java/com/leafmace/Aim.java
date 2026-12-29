@@ -6,36 +6,48 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayDeque;
 
 public final class Aim {
     private static final double RANGE = 60;
     private static boolean launched;
     private static double lastY = Double.NaN;
     private static LivingEntity target;
-    private static Vec3 velocity = Vec3.ZERO, lead = Vec3.ZERO;
+    private static Vec3 lead = Vec3.ZERO;
+    private static final ArrayDeque<Vec3> HISTORY = new ArrayDeque<>();
 
     public static void reset() {
         launched = false;
         lastY = Double.NaN;
         target = null;
+        HISTORY.clear();
+    }
+
+    public static LivingEntity target() {
+        return target;
     }
 
     public static LivingEntity find(Minecraft mc, double range) {
-        Vec3 eye = mc.player.getEyePosition();
         LivingEntity best = null;
         double bestDistance = range * range;
         for (Entity e : mc.level.entitiesForRendering()) {
-            if (e == mc.player || !(e instanceof LivingEntity living)
-                    || !living.isAlive() || e.isSpectator()) continue;
-            if (LeafMaceClient.mobsOnly ? !(e instanceof Mob) : !(e instanceof Player)) continue;
-            double d = e.getBoundingBox().distanceToSqr(eye);
-            if (d < bestDistance && mc.player.hasLineOfSight(e)) {
+            if (!(e instanceof LivingEntity living) || !valid(mc, living)) continue;
+            double d = e.getBoundingBox().distanceToSqr(mc.player.getEyePosition());
+            if (d < bestDistance) {
                 best = living;
                 bestDistance = d;
             }
         }
         return best;
+    }
+
+    private static boolean valid(Minecraft mc, LivingEntity e) {
+        if (e == mc.player || !e.isAlive() || e.isRemoved() || e.isSpectator()) return false;
+        if (LeafMaceClient.mobsOnly ? !(e instanceof Mob) : !(e instanceof Player)) return false;
+        return mc.player.hasLineOfSight(e);
     }
 
     public static void tick(Minecraft mc, boolean busy) {
@@ -47,48 +59,59 @@ public final class Aim {
             launched = false;
         }
 
-        if (busy || !launched || !Feature.AIMBOT.enabled) {
+        boolean wanted = Feature.AIMBOT.enabled || Feature.SPEAR_DIVE.enabled;
+        if (busy || !launched || !wanted) {
             target = null;
+            HISTORY.clear();
             return;
         }
-        LivingEntity found = find(mc, RANGE);
-        if (found != target) velocity = Vec3.ZERO;
-        target = found;
+
+        // Stay locked on the same target instead of jumping between players
+        if (target == null || !valid(mc, target) || mc.player.distanceTo(target) > RANGE) {
+            target = find(mc, RANGE);
+            HISTORY.clear();
+        }
         if (target == null) return;
 
-        // Average target speed, used only for prediction
-        Vec3 moved = new Vec3(target.getX() - target.xo, target.getY() - target.yo,
-                target.getZ() - target.zo);
-        velocity = velocity.scale(0.6).add(moved.scale(0.4));
+        HISTORY.addLast(target.position());
+        if (HISTORY.size() > 6) HISTORY.removeFirst();
         lead = Feature.PREDICTION.enabled ? predict(mc) : Vec3.ZERO;
     }
 
     private static Vec3 predict(Minecraft mc) {
-        Vec3 me = mc.player.getEyePosition();
-        Vec3 mine = mc.player.getDeltaMovement();
-        Vec3 center = target.getBoundingBox().getCenter();
-        double vy = mine.y;
+        if (HISTORY.size() < 2) return Vec3.ZERO;
+        Vec3 velocity = HISTORY.getLast().subtract(HISTORY.getFirst())
+                .scale(1.0 / (HISTORY.size() - 1));
+
+        double y = mc.player.getEyeY();
+        double vy = mc.player.getDeltaMovement().y;
+        double goal = target.getBoundingBox().maxY + 3;
         int ticks = 0;
-        while (ticks < 20 && me.distanceTo(center.add(velocity.x * ticks, 0, velocity.z * ticks)) > 3) {
-            me = me.add(mine.x, vy, mine.z);
+        while (ticks < 20 && (vy > 0 || y > goal)) {
+            y += vy;
             vy = (vy - 0.08) * 0.98;
             ticks++;
         }
-        double up = target.onGround() ? 0 : Mth.clamp(velocity.y * Math.min(ticks, 5), -2, 2);
-        Vec3 result = new Vec3(velocity.x * ticks, up, velocity.z * ticks);
-        return result.length() > 6 ? result.normalize().scale(6) : result;
+
+        Vec3 result = new Vec3(velocity.x * ticks, 0, velocity.z * ticks);
+        return result.length() > 4 ? result.normalize().scale(4) : result;
     }
 
-    /** Runs every frame and locks straight onto the target. */
     public static void frame(Minecraft mc) {
         if (mc.player == null || mc.screen != null || target == null || !target.isAlive()) return;
 
         float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(true);
-        Vec3 point = target.getPosition(partial).add(0, target.getBbHeight() * 0.55, 0).add(lead);
-        Vec3 d = point.subtract(mc.player.getEyePosition(partial));
+        Vec3 eye = mc.player.getEyePosition(partial);
+        Vec3 pos = target.getPosition(partial);
+        AABB box = target.getBoundingBox().move(pos.subtract(target.position()));
+        Vec3 point = new Vec3(pos.x, Mth.clamp(eye.y, box.minY + 0.3, box.maxY - 0.2), pos.z);
+
+        // No lead when close, full lead when 12 or more blocks away
+        double strength = Mth.clamp((eye.distanceTo(point) - 4) / 8, 0, 1);
+        Vec3 d = point.add(lead.scale(strength)).subtract(eye);
+
         float yaw = (float) Math.toDegrees(Math.atan2(d.z, d.x)) - 90;
         float pitch = (float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z)));
-
         mc.player.setYRot(mc.player.getYRot() + Mth.wrapDegrees(yaw - mc.player.getYRot()));
         mc.player.setXRot(Mth.clamp(pitch, -90, 90));
     }
