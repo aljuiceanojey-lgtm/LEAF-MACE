@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "com.leafmace.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["OptionsMixin"],
+  "injectors": { "defaultRequire": 1 }
+}
