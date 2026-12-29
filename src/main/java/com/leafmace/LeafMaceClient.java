@@ -5,11 +5,19 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.resources.Identifier;
 import org.lwjgl.glfw.GLFW;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
 
 public class LeafMaceClient implements ClientModInitializer {
     public static KeyMapping menuKey;
@@ -17,12 +25,14 @@ public class LeafMaceClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        load();
         KeyMapping.Category category = KeyMapping.Category.register(
                 Identifier.fromNamespaceAndPath("leafmace", "main"));
 
         menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.leafmace.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, category));
 
+        ClientTickEvents.START_CLIENT_TICK.register(EasySpear::tick);
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (menuKey.consumeClick()) {
                 if (client.screen == null) client.setScreen(new LeafMenuScreen());
@@ -31,6 +41,40 @@ public class LeafMaceClient implements ClientModInitializer {
 
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("leafmace", "hud"),
                 (graphics, delta) -> renderHud(graphics));
+    }
+
+    private static Path file() {
+        return FabricLoader.getInstance().getConfigDir().resolve("leafmace.properties");
+    }
+
+    public static void save() {
+        Properties p = new Properties();
+        p.setProperty("fps", String.valueOf(showFps));
+        p.setProperty("coords", String.valueOf(showCoords));
+        p.setProperty("sounds", String.valueOf(sounds));
+        p.setProperty("spear", String.valueOf(EasySpear.enabled));
+        p.setProperty("spearKey", EasySpear.key.getName());
+        try (Writer out = Files.newBufferedWriter(file())) {
+            p.store(out, "LEAF MACE");
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
+    private static void load() {
+        if (!Files.exists(file())) return;
+        Properties p = new Properties();
+        try (Reader in = Files.newBufferedReader(file())) {
+            p.load(in);
+            showFps = Boolean.parseBoolean(p.getProperty("fps", "false"));
+            showCoords = Boolean.parseBoolean(p.getProperty("coords", "false"));
+            sounds = Boolean.parseBoolean(p.getProperty("sounds", "true"));
+            EasySpear.enabled = Boolean.parseBoolean(p.getProperty("spear", "true"));
+            EasySpear.key = InputConstants.getKey(
+                    p.getProperty("spearKey", InputConstants.UNKNOWN.getName()));
+        } catch (IOException | IllegalArgumentException e) {
+            e.printStackTrace();
+        }
     }
 
     private static void renderHud(GuiGraphics g) {
