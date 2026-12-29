@@ -14,16 +14,17 @@ import java.util.Random;
 
 public class LeafMenuScreen extends Screen {
     private static final String[] TABS = {"Settings", "Combo"};
+    private static final String[] SETTINGS = {"FPS Display", "Coordinates", "Menu Sounds", "Close"};
     private static int tab = 0;
 
-    // Buttons 0-1 are tabs, 2-5 are rows
-    private final float[] hover = new float[6];
-    private final boolean[] wasHovered = new boolean[6];
-    private final float[] knob = new float[4];
+    private final float[] hover = new float[2 + Math.max(SETTINGS.length, Feature.values().length)];
+    private final boolean[] wasHovered = new boolean[hover.length];
+    private final float[] knob = new float[3 + Feature.values().length];
     private final long start = System.nanoTime();
     private long last = start;
     private float slide, blur;
-    private boolean closing, openSoundPlayed, listening;
+    private boolean closing, openSoundPlayed;
+    private Feature listening;
 
     private float s;
     private int px, py, pw, ph;
@@ -43,7 +44,7 @@ public class LeafMenuScreen extends Screen {
         int fh = minecraft.getWindow().getHeight();
         s = Math.min(fw / 960f, fh / 600f);
         pw = (int) (720 * s);
-        ph = (int) (480 * s);
+        ph = (int) (500 * s);
         px = (fw - pw) / 2;
         py = (fh - ph) / 2;
         if (!openSoundPlayed) {
@@ -97,12 +98,11 @@ public class LeafMenuScreen extends Screen {
         for (int i = 0; i < 2 + rows(); i++) drawButton(g, i, y, mx, my, dt, ease);
 
         if (tab == 1) {
-            int size = (int) (15 * s);
-            String hint = listening ? "Press a key or mouse button (Esc = none)"
-                    : "Spear > left click > wind charge or empty slot";
-            Smooth.text(g, hint, rect(2, y)[0], y + (int) (270 * s), size, fade(0xAAFFFFFF, ease));
+            String hint = listening != null ? "Press a key or mouse button (Esc = none)"
+                    : "Click a key box to set the keybind";
+            Smooth.text(g, hint, rect(2, y)[0], y + (int) (464 * s), (int) (15 * s),
+                    fade(0xAAFFFFFF, ease));
         }
-
         g.pose().popMatrix();
     }
 
@@ -166,41 +166,45 @@ public class LeafMenuScreen extends Screen {
         }
 
         int row = i - 2;
-        String label;
-        int toggle = -1;
-        if (tab == 0) {
-            label = new String[]{"FPS Display", "Coordinates", "Menu Sounds", "Close"}[row];
-            if (row < 3) toggle = row;
-        } else if (row == 0) {
-            label = "EasySpear";
-            toggle = 3;
-        } else {
-            String name = EasySpear.key == InputConstants.UNKNOWN
-                    ? "none" : EasySpear.key.getDisplayName().getString();
-            label = "[ keybind: " + (listening ? "..." : name) + " ]";
-        }
-
-        if (toggle < 0) {
-            Smooth.text(g, label, bx + (bw - Smooth.textWidth(label, size)) / 2, middle, size, textColor);
+        if (tab == 0 && row == 3) {
+            Smooth.text(g, SETTINGS[row], bx + (bw - Smooth.textWidth(SETTINGS[row], size)) / 2,
+                    middle, size, textColor);
             return;
         }
+        String label = tab == 0 ? SETTINGS[row] : Feature.values()[row].label;
         Smooth.text(g, label, bx + (int) (20 * s), middle, size, textColor);
+        drawSwitch(g, tab == 0 ? row : 3 + row, b, dt, ease);
 
-        knob[toggle] += ((isOn(toggle) ? 1 : 0) - knob[toggle]) * Math.min(1, dt * 14);
+        if (tab == 1) {
+            Feature f = Feature.values()[row];
+            String name = listening == f ? "..." : f.key == InputConstants.UNKNOWN
+                    ? "NONE" : f.key.getDisplayName().getString();
+            int[] k = keyBox(b);
+            int small = (int) (16 * s);
+            Smooth.rect(g, k[0], k[1], k[2], k[3], (int) (10 * s),
+                    fade(listening == f ? 0x88FFFFFF : 0x99000000, ease));
+            Smooth.outline(g, k[0], k[1], k[2], k[3], (int) (10 * s), fade(0x88FFFFFF, ease));
+            Smooth.text(g, name, k[0] + (k[2] - Smooth.textWidth(name, small)) / 2,
+                    middle, small, textColor);
+        }
+    }
+
+    private void drawSwitch(GuiGraphics g, int index, int[] b, float dt, float ease) {
+        knob[index] += ((isOn(index) ? 1 : 0) - knob[index]) * Math.min(1, dt * 14);
         int tw = (int) (50 * s), th = (int) (26 * s);
-        int tx = bx + bw - tw - (int) (18 * s), ty = by + (bh - th) / 2;
-        int shade = 0x44 + (int) ((0xFF - 0x44) * clamp(knob[toggle]));
+        int tx = b[0] + b[2] - tw - (int) (18 * s), ty = b[1] + (b[3] - th) / 2;
+        int shade = 0x44 + (int) ((0xFF - 0x44) * clamp(knob[index]));
         Smooth.rect(g, tx, ty, tw, th, th / 2, fade(0xFF000000 | shade * 0x010101, ease));
         int k = th - (int) (6 * s);
-        int kx = tx + (int) (3 * s) + (int) ((tw - th) * knob[toggle]);
+        int kx = tx + (int) (3 * s) + (int) ((tw - th) * knob[index]);
         Smooth.rect(g, kx, ty + (th - k) / 2, k, k, k / 2,
-                fade(knob[toggle] > 0.5f ? 0xFF000000 : 0xFFFFFFFF, ease));
+                fade(knob[index] > 0.5f ? 0xFF000000 : 0xFFFFFFFF, ease));
     }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (closing) return false;
-        if (listening) {
+        if (listening != null) {
             bind(InputConstants.Type.MOUSE.getOrCreate(event.button()));
             return true;
         }
@@ -211,7 +215,8 @@ public class LeafMenuScreen extends Screen {
         int y = panelY();
 
         for (int i = 0; i < 2 + rows(); i++) {
-            if (!inside(rect(i, y), mx, my)) continue;
+            int[] b = rect(i, y);
+            if (!inside(b, mx, my)) continue;
             int row = i - 2;
             if (i < 2) {
                 tab = i;
@@ -221,8 +226,9 @@ public class LeafMenuScreen extends Screen {
                 if (row == 2) LeafMaceClient.sounds = !LeafMaceClient.sounds;
                 if (row == 3) onClose();
             } else {
-                if (row == 0) EasySpear.enabled = !EasySpear.enabled;
-                if (row == 1) listening = true;
+                Feature f = Feature.values()[row];
+                if (inside(keyBox(b), mx, my)) listening = f;
+                else f.enabled = !f.enabled;
             }
             play(SoundEvents.UI_BUTTON_CLICK.value(), 1.1f, 0.8f);
             LeafMaceClient.save();
@@ -233,9 +239,9 @@ public class LeafMenuScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
-        if (listening) {
+        if (listening != null) {
             if (event.isEscape()) bind(InputConstants.UNKNOWN);
-            else if (LeafMaceClient.menuKey.matches(event)) listening = false;
+            else if (LeafMaceClient.menuKey.matches(event)) listening = null;
             else if (event.key() >= 0) bind(InputConstants.Type.KEYSYM.getOrCreate(event.key()));
             return true;
         }
@@ -247,8 +253,8 @@ public class LeafMenuScreen extends Screen {
     }
 
     private void bind(InputConstants.Key key) {
-        EasySpear.key = key;
-        listening = false;
+        listening.key = key;
+        listening = null;
         play(SoundEvents.UI_BUTTON_CLICK.value(), 1.4f, 0.8f);
         LeafMaceClient.save();
     }
@@ -257,7 +263,7 @@ public class LeafMenuScreen extends Screen {
     public void onClose() {
         if (!closing) play(SoundEvents.AMETHYST_BLOCK_CHIME, 0.8f, 0.6f);
         closing = true;
-        listening = false;
+        listening = null;
     }
 
     @Override
@@ -271,15 +277,20 @@ public class LeafMenuScreen extends Screen {
             return new int[]{px + (int) (22 * s), y + (int) ((108 + i * 68) * s),
                     (int) (164 * s), (int) (54 * s)};
         }
-        return new int[]{px + (int) (232 * s), y + (int) ((108 + (i - 2) * 72) * s),
+        return new int[]{px + (int) (232 * s), y + (int) ((104 + (i - 2) * 69) * s),
                 (int) (462 * s), (int) (58 * s)};
+    }
+
+    private int[] keyBox(int[] b) {
+        int w = (int) (130 * s), h = (int) (36 * s);
+        return new int[]{b[0] + b[2] - w - (int) (84 * s), b[1] + (b[3] - h) / 2, w, h};
     }
 
     private static boolean inside(int[] b, double mx, double my) {
         return mx >= b[0] && mx < b[0] + b[2] && my >= b[1] && my < b[1] + b[3];
     }
 
-    private int rows() { return tab == 0 ? 4 : 2; }
+    private int rows() { return tab == 0 ? SETTINGS.length : Feature.values().length; }
 
     private float ease() { return 1 - (float) Math.pow(1 - slide, 3); }
 
@@ -290,7 +301,7 @@ public class LeafMenuScreen extends Screen {
             case 0 -> LeafMaceClient.showFps;
             case 1 -> LeafMaceClient.showCoords;
             case 2 -> LeafMaceClient.sounds;
-            default -> EasySpear.enabled;
+            default -> Feature.values()[i - 3].enabled;
         };
     }
 
