@@ -22,6 +22,7 @@ import java.util.Properties;
 public class LeafMaceClient implements ClientModInitializer {
     public static KeyMapping menuKey;
     public static boolean showFps, showCoords, sounds = true;
+    public static boolean mobsOnly;
 
     @Override
     public void onInitializeClient() {
@@ -52,6 +53,7 @@ public class LeafMaceClient implements ClientModInitializer {
         p.setProperty("fps", String.valueOf(showFps));
         p.setProperty("coords", String.valueOf(showCoords));
         p.setProperty("sounds", String.valueOf(sounds));
+        p.setProperty("mobsOnly", String.valueOf(mobsOnly));
         for (Feature f : Feature.values()) {
             p.setProperty(f.name() + ".on", String.valueOf(f.enabled));
             p.setProperty(f.name() + ".key", f.key.getName());
@@ -71,6 +73,7 @@ public class LeafMaceClient implements ClientModInitializer {
             showFps = Boolean.parseBoolean(p.getProperty("fps", "false"));
             showCoords = Boolean.parseBoolean(p.getProperty("coords", "false"));
             sounds = Boolean.parseBoolean(p.getProperty("sounds", "true"));
+            mobsOnly = Boolean.parseBoolean(p.getProperty("mobsOnly", "false"));
             for (Feature f : Feature.values()) {
                 f.enabled = Boolean.parseBoolean(
                         p.getProperty(f.name() + ".on", String.valueOf(f.enabled)));
