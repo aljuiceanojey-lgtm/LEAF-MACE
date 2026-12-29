@@ -46,6 +46,7 @@ public class LeafMaceClient implements ClientModInitializer {
         });
 
         WorldRenderEvents.AFTER_ENTITIES.register(BlackHoleSky::render);
+        WorldRenderEvents.AFTER_ENTITIES.register(Effects::render);
 
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("leafmace", "hud"),
                 (graphics, delta) -> Hud.render(graphics));
