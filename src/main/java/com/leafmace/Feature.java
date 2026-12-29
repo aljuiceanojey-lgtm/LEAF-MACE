@@ -7,6 +7,7 @@ public enum Feature {
     PEARL_CATCH("Pearl Catch", true),
     STUN_SLAM("Auto Stun Slam", false),
     AUTO_MACE("Auto Mace", false),
+    SPEAR_DIVE("Spear Dive", false),
     AUTO_SWORD("Auto Sword", false),
     AIMBOT("Aimbot", false),
     PREDICTION("Aim Prediction", true);
