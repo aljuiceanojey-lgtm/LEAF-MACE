@@ -1,7 +1,10 @@
 package com.leafmace;
 
+import com.leafmace.mixin.MinecraftInvoker;
 import java.util.ArrayDeque;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -13,6 +16,9 @@ public final class Aim {
     private static final ArrayDeque<Vec3> history = new ArrayDeque<>();
     private static LivingEntity target;
     private static boolean launched;
+    private static boolean lunged;
+    private static int oldSlot = -1;
+    private static int spearTicks;
     private static double lastY = Double.NaN;
     private static long lastTick = -1;
 
@@ -24,6 +30,8 @@ public final class Aim {
         if (mc.player == null || mc.level == null) {
             reset();
             launched = false;
+            lunged = false;
+            oldSlot = -1;
             lastY = Double.NaN;
             return;
         }
@@ -33,6 +41,9 @@ public final class Aim {
             launched = true;
         } else if (mc.player.onGround() || mc.player.isInWater() || mc.player.isFallFlying()) {
             launched = false;
+            lunged = false;
+            spearTicks = 0;
+            restoreSlot(mc);
         }
         lastY = y;
 
@@ -48,11 +59,13 @@ public final class Aim {
             if (target == null) return;
         }
 
+        boolean newTick = false;
         long tick = mc.level.getGameTime();
         if (tick != lastTick) {
             lastTick = tick;
+            newTick = true;
             history.addLast(target.position());
-            if (history.size() > 5) history.removeFirst();
+            if (history.size() > 8) history.removeFirst();
         }
 
         float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(true);
@@ -60,16 +73,7 @@ public final class Aim {
         Vec3 base = target.getPosition(partial);
         double dist = eye.distanceTo(base);
 
-        Vec3 lead = Vec3.ZERO;
-        if (Feature.PREDICTION.enabled && history.size() >= 3 && dist > 5) {
-            Vec3 velocity = history.peekLast().subtract(history.peekFirst())
-                    .scale(1.0 / (history.size() - 1));
-            double speed = Math.max(mc.player.getDeltaMovement().length(), 0.8);
-            double ticks = Math.min(dist / speed, 10);
-            double strength = Mth.clamp((dist - 5) / 8, 0, 1);
-            lead = new Vec3(velocity.x, 0, velocity.z).scale(ticks * strength);
-            if (lead.length() > 3) lead = lead.normalize().scale(3);
-        }
+        Vec3 lead = predict(mc, dist);
 
         double height = target.getBbHeight();
         double aimY = Mth.clamp(eye.y, base.y + height * 0.3, base.y + height * 0.85);
@@ -83,6 +87,67 @@ public final class Aim {
         float current = mc.player.getYRot();
         mc.player.setYRot(current + Mth.wrapDegrees(yaw - current));
         mc.player.setXRot(Mth.clamp(pitch, -90f, 90f));
+
+        if (newTick) lunge(mc, dist);
+    }
+
+    private static Vec3 predict(Minecraft mc, double dist) {
+        if (!Feature.PREDICTION.enabled || history.size() < 4 || dist <= 5) return Vec3.ZERO;
+
+        Vec3[] p = history.toArray(new Vec3[0]);
+        int last = p.length - 1;
+        Vec3 average = p[last].subtract(p[0]).scale(1.0 / last).multiply(1, 0, 1);
+        Vec3 recent = p[last].subtract(p[last - 2]).scale(0.5).multiply(1, 0, 1);
+        if (recent.length() < 0.05) return Vec3.ZERO;
+
+        // Same direction = running straight. Different direction = turning.
+        boolean straight = average.length() > 0.05
+                && average.normalize().dot(recent.normalize()) > 0.85;
+
+        double speed = Math.max(mc.player.getDeltaMovement().length(), 1.2);
+        double ticks = Math.min(dist / speed, straight ? 18 : 6);
+        double strength = Mth.clamp((dist - 5) / 7, 0, 1);
+
+        Vec3 velocity = straight ? average.add(recent).scale(0.5) : recent;
+        Vec3 lead = velocity.scale(ticks * strength);
+        double max = straight ? 7 : 2;
+        return lead.length() > max ? lead.normalize().scale(max) : lead;
+    }
+
+    private static void lunge(Minecraft mc, double dist) {
+        if (!Feature.SPEAR_DIVE.enabled || lunged || dist < 8 || dist > 30) return;
+        if (mc.player.isUsingItem() || mc.options.keyUse.isDown()) return;
+
+        if (!mc.player.getMainHandItem().is(ItemTags.SPEARS)) {
+            for (int i = 0; i < 9; i++) {
+                if (mc.player.getInventory().getItem(i).is(ItemTags.SPEARS)) {
+                    oldSlot = mc.player.getInventory().getSelectedSlot();
+                    select(mc, i);
+                    spearTicks = 0;
+                    break;
+                }
+            }
+            return;
+        }
+
+        // Wait until the spear is ready, then jab to trigger Lunge
+        if (++spearTicks >= 2 && mc.player.getAttackStrengthScale(0) >= 1f) {
+            ((MinecraftInvoker) mc).leafmace$startAttack();
+            lunged = true;
+        }
+    }
+
+    private static void restoreSlot(Minecraft mc) {
+        if (oldSlot >= 0 && !mc.options.keyUse.isDown()
+                && mc.player.getMainHandItem().is(ItemTags.SPEARS)) {
+            select(mc, oldSlot);
+        }
+        oldSlot = -1;
+    }
+
+    private static void select(Minecraft mc, int slot) {
+        mc.player.getInventory().setSelectedSlot(slot);
+        mc.player.connection.send(new ServerboundSetCarriedItemPacket(slot));
     }
 
     public static LivingEntity find(Minecraft mc, double range) {
