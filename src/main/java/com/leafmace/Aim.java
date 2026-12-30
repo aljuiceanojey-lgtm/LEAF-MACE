@@ -17,6 +17,7 @@ public final class Aim {
     private static LivingEntity target;
     private static boolean launched;
     private static boolean lunged;
+    private static boolean paused;
     private static int oldSlot = -1;
     private static int spearTicks;
     private static double lastY = Double.NaN;
@@ -26,11 +27,23 @@ public final class Aim {
         return target;
     }
 
+    // Called by Combat: stops aiming while Pearl Catch turns the camera
+    public static void tick(Minecraft mc, boolean pause) {
+        paused = pause;
+    }
+
+    public static void reset() {
+        target = null;
+        history.clear();
+        lastTick = -1;
+    }
+
     public static void frame(Minecraft mc) {
         if (mc.player == null || mc.level == null) {
             reset();
             launched = false;
             lunged = false;
+            paused = false;
             oldSlot = -1;
             lastY = Double.NaN;
             return;
@@ -48,7 +61,7 @@ public final class Aim {
         lastY = y;
 
         boolean active = Feature.AIMBOT.enabled || Feature.SPEAR_DIVE.enabled;
-        if (!active || !launched || mc.screen != null) {
+        if (!active || !launched || paused || mc.screen != null) {
             reset();
             return;
         }
@@ -169,11 +182,5 @@ public final class Aim {
         if (LeafMaceClient.mobsOnly ? !(e instanceof Mob) : !(e instanceof Player)) return false;
         if (e.isSpectator()) return false;
         return mc.player.distanceToSqr(e) <= range * range && mc.player.hasLineOfSight(e);
-    }
-
-    private static void reset() {
-        target = null;
-        history.clear();
-        lastTick = -1;
     }
 }
