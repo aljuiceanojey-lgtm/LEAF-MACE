@@ -27,9 +27,10 @@ public final class Aim {
         return target;
     }
 
-    // Called by Combat: stops aiming while Pearl Catch turns the camera
+    // Called by Combat every tick. This runs the aimbot.
     public static void tick(Minecraft mc, boolean pause) {
         paused = pause;
+        frame(mc);
     }
 
     public static void reset() {
@@ -118,12 +119,12 @@ public final class Aim {
                 && average.normalize().dot(recent.normalize()) > 0.85;
 
         double speed = Math.max(mc.player.getDeltaMovement().length(), 1.2);
-        double ticks = Math.min(dist / speed, straight ? 18 : 6);
+        double ticks = Math.min(dist / speed, straight ? 12 : 5);
         double strength = Mth.clamp((dist - 5) / 7, 0, 1);
 
         Vec3 velocity = straight ? average.add(recent).scale(0.5) : recent;
         Vec3 lead = velocity.scale(ticks * strength);
-        double max = straight ? 7 : 2;
+        double max = straight ? 4 : 1.5;
         return lead.length() > max ? lead.normalize().scale(max) : lead;
     }
 
