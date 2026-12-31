@@ -10,11 +10,16 @@ public enum Feature {
     SPEAR_DIVE("Spear Dive", false),
     AUTO_SWORD("Auto Sword", false),
     AIMBOT("Aimbot", false),
-    PREDICTION("Aim Prediction", true);
+    PREDICTION("Aim Prediction", true),
+    FLICK_HIT("Flick Hit Right", false);
 
     public final String label;
     public boolean enabled;
     public InputConstants.Key key = InputConstants.UNKNOWN;
+
+    static {
+        Flick.register();
+    }
 
     Feature(String label, boolean enabled) {
         this.label = label;
