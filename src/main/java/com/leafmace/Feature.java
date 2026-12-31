@@ -9,6 +9,7 @@ public enum Feature {
     STUN_SLAM("Auto Stun Slam", false),
     AUTO_MACE("Auto Mace", false),
     SPEAR_DIVE("Spear Dive", false),
+    SPEAR_BOOST("Spear Boost", false),
     AUTO_SWORD("Auto Sword", false),
     AIMBOT("Aimbot", false),
     PREDICTION("Aim Prediction", true),
@@ -21,6 +22,7 @@ public enum Feature {
     static {
         Flick.register();
         PearlCatchV2.register();
+        SpearBoost.register();
     }
 
     Feature(String label, boolean enabled) {
