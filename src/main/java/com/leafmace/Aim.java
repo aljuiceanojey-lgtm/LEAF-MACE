@@ -22,12 +22,12 @@ public final class Aim {
     private static int spearTicks;
     private static double lastY = Double.NaN;
     private static long lastTick = -1;
+    private static long lastSeen;
 
     public static LivingEntity target() {
         return target;
     }
 
-    // Called by Combat every tick. This runs the aimbot.
     public static void tick(Minecraft mc, boolean pause) {
         paused = pause;
         frame(mc);
@@ -51,7 +51,8 @@ public final class Aim {
         }
 
         double y = mc.player.getY();
-        if (mc.player.getDeltaMovement().y > 0.65 || (!Double.isNaN(lastY) && y - lastY > 3)) {
+        double vy = mc.player.getDeltaMovement().y;
+        if (vy > 0.55 || (!Double.isNaN(lastY) && y - lastY > 3)) {
             launched = true;
         } else if (mc.player.onGround() || mc.player.isInWater() || mc.player.isFallFlying()) {
             launched = false;
@@ -67,14 +68,19 @@ public final class Aim {
             return;
         }
 
-        if (target == null || !valid(mc, target, RANGE)) {
+        long tick = mc.level.getGameTime();
+        if (target != null && valid(mc, target) && mc.player.hasLineOfSight(target)) {
+            lastSeen = tick;
+        }
+        // Keep the target for 1 second if something briefly blocks the view
+        if (target == null || !valid(mc, target) || tick - lastSeen > 20) {
             reset();
             target = find(mc, RANGE);
             if (target == null) return;
+            lastSeen = tick;
         }
 
         boolean newTick = false;
-        long tick = mc.level.getGameTime();
         if (tick != lastTick) {
             lastTick = tick;
             newTick = true;
@@ -114,7 +120,6 @@ public final class Aim {
         Vec3 recent = p[last].subtract(p[last - 2]).scale(0.5).multiply(1, 0, 1);
         if (recent.length() < 0.05) return Vec3.ZERO;
 
-        // Same direction = running straight. Different direction = turning.
         boolean straight = average.length() > 0.05
                 && average.normalize().dot(recent.normalize()) > 0.85;
 
@@ -129,7 +134,7 @@ public final class Aim {
     }
 
     private static void lunge(Minecraft mc, double dist) {
-        if (!Feature.SPEAR_DIVE.enabled || lunged || dist < 8 || dist > 30) return;
+        if (!Feature.SPEAR_DIVE.enabled || lunged || dist < 8 || dist > 40) return;
         if (mc.player.isUsingItem() || mc.options.keyUse.isDown()) return;
 
         if (!mc.player.getMainHandItem().is(ItemTags.SPEARS)) {
@@ -144,8 +149,10 @@ public final class Aim {
             return;
         }
 
-        // Wait until the spear is ready, then jab to trigger Lunge
-        if (++spearTicks >= 2 && mc.player.getAttackStrengthScale(0) >= 1f) {
+        // You pulled out the spear yourself, so the lunge is yours
+        if (oldSlot < 0) return;
+
+        if (++spearTicks >= 2 && dist <= 30 && mc.player.getAttackStrengthScale(0) >= 1f) {
             ((MinecraftInvoker) mc).leafmace$startAttack();
             lunged = true;
         }
@@ -168,9 +175,9 @@ public final class Aim {
         LivingEntity best = null;
         double bestDist = range * range;
         for (var entity : mc.level.entitiesForRendering()) {
-            if (!(entity instanceof LivingEntity living) || !valid(mc, living, range)) continue;
+            if (!(entity instanceof LivingEntity living) || !valid(mc, living)) continue;
             double d = mc.player.distanceToSqr(living);
-            if (d < bestDist) {
+            if (d < bestDist && mc.player.hasLineOfSight(living)) {
                 bestDist = d;
                 best = living;
             }
@@ -178,10 +185,10 @@ public final class Aim {
         return best;
     }
 
-    private static boolean valid(Minecraft mc, LivingEntity e, double range) {
+    private static boolean valid(Minecraft mc, LivingEntity e) {
         if (e == mc.player || !e.isAlive() || e.isRemoved() || e.level() != mc.level) return false;
         if (LeafMaceClient.mobsOnly ? !(e instanceof Mob) : !(e instanceof Player)) return false;
         if (e.isSpectator()) return false;
-        return mc.player.distanceToSqr(e) <= range * range && mc.player.hasLineOfSight(e);
+        return mc.player.distanceToSqr(e) <= RANGE * RANGE;
     }
 }
