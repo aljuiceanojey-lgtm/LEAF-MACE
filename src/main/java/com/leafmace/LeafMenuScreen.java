@@ -3,6 +3,7 @@ package com.leafmace;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
@@ -10,16 +11,20 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Random;
 
 public class LeafMenuScreen extends Screen {
     private static final String[] TABS = {"Settings", "Combo", "HUD"};
     private static final Setting[] HUD = {Setting.FPS, Setting.COORDS, Setting.HIT_FLOW,
             Setting.MACE_BURST, Setting.NIGHT_VISION, Setting.BLACK_HOLE};
+    private static final int LIST_TOP = 142, LIST_BOTTOM = 480, STEP = 54;
     private static int tab = 0;
 
-    private final float[] hover = new float[16];
-    private final boolean[] wasHovered = new boolean[16];
+    private final float[] hover = new float[64];
+    private final boolean[] wasHovered = new boolean[64];
     private final float[] settingKnob = new float[Setting.values().length];
     private final float[] featureKnob = new float[Feature.values().length];
     private final long start = System.nanoTime();
@@ -27,6 +32,13 @@ public class LeafMenuScreen extends Screen {
     private float slide, blur;
     private boolean closing, openSoundPlayed;
     private Feature listening;
+
+    private String query = "";
+    private boolean typing;
+    private float scroll, scrollTarget;
+    private boolean pressed, dragged;
+    private double pressX, pressY;
+    private float pressScroll;
 
     private float s;
     private int px, py, pw, ph;
@@ -81,6 +93,10 @@ public class LeafMenuScreen extends Screen {
         int y = panelY();
         int radius = (int) (26 * s);
 
+        List<Integer> rows = visibleRows();
+        scrollTarget = Math.max(0, Math.min(scrollTarget, maxScroll(rows.size())));
+        scroll += (scrollTarget - scroll) * Math.min(1, dt * 16);
+
         g.pose().pushMatrix();
         g.pose().scale(1 / guiScale, 1 / guiScale);
 
@@ -96,12 +112,35 @@ public class LeafMenuScreen extends Screen {
         g.fill(px + (int) (206 * s), y + (int) (104 * s),
                 px + (int) (206 * s) + 1, y + ph - (int) (24 * s), fade(0x44FFFFFF, ease));
 
-        for (int i = 0; i < TABS.length + rows(); i++) drawButton(g, i, y, mx, my, dt, ease);
+        for (int i = 0; i < TABS.length; i++) drawTab(g, i, y, mx, my, dt, ease);
+        drawSearch(g, y, ease, (now - start) / 1e9f);
 
+        g.enableScissor(px + (int) (222 * s), y + (int) (LIST_TOP * s),
+                px + pw - (int) (10 * s), y + (int) (LIST_BOTTOM * s));
+        boolean overList = inside(listArea(y), mx, my);
+        for (int n = 0; n < rows.size(); n++) {
+            drawRow(g, rows.get(n), rowRect(n, y), overList, mx, my, dt, ease);
+        }
+        g.disableScissor();
+
+        float max = maxScroll(rows.size());
+        if (max > 0) {
+            float view = LIST_BOTTOM - LIST_TOP;
+            int barHeight = (int) (view * view / (view + max) * s);
+            int barY = y + (int) (LIST_TOP * s)
+                    + (int) (((int) (view * s) - barHeight) * clamp(scroll / max));
+            Smooth.rect(g, px + (int) (704 * s), barY, Math.max(2, (int) (5 * s)), barHeight,
+                    (int) (2 * s), fade(0x99FFFFFF, ease));
+        }
+
+        if (rows.isEmpty()) {
+            Smooth.text(g, "No results", px + (int) (232 * s), y + (int) (170 * s),
+                    (int) (18 * s), fade(0xAAFFFFFF, ease));
+        }
         if (tab == 1) {
             String hint = listening != null ? "Press a key or mouse button (Esc = none)"
                     : "Click a key box to set the keybind";
-            Smooth.text(g, hint, rect(3, y)[0], y + (int) (496 * s), (int) (15 * s),
+            Smooth.text(g, hint, px + (int) (232 * s), y + (int) (498 * s), (int) (15 * s),
                     fade(0xAAFFFFFF, ease));
         }
         g.pose().popMatrix();
@@ -138,42 +177,76 @@ public class LeafMenuScreen extends Screen {
         g.disableScissor();
     }
 
-    private void drawButton(GuiGraphics g, int i, int y, double mx, double my, float dt, float ease) {
-        int[] b = rect(i, y);
-        int bx = b[0], by = b[1], bw = b[2], bh = b[3];
-        boolean over = !closing && inside(b, mx, my);
+    private void drawSearch(GuiGraphics g, int y, float ease, float t) {
+        int[] b = searchRect(y);
+        int radius = (int) (12 * s);
+        Smooth.rect(g, b[0], b[1], b[2], b[3], radius, fade(typing ? 0x44FFFFFF : 0x99000000, ease));
+        Smooth.outline(g, b[0], b[1], b[2], b[3], radius, fade(typing ? 0xCCFFFFFF : 0x55FFFFFF, ease));
 
-        if (over && !wasHovered[i]) play(SoundEvents.NOTE_BLOCK_HAT.value(), 1.8f, 0.25f);
-        wasHovered[i] = over;
-        hover[i] += ((over ? 1 : 0) - hover[i]) * Math.min(1, dt * 14);
+        int size = (int) (17 * s);
+        int tx = b[0] + (int) (16 * s), middle = b[1] + b[3] / 2;
+        if (query.isEmpty() && !typing) {
+            Smooth.text(g, "Search...", tx, middle, size, fade(0x88FFFFFF, ease));
+            return;
+        }
+        int width = 0;
+        if (!query.isEmpty()) {
+            Smooth.text(g, query, tx, middle, size, fade(0xFFFFFFFF, ease));
+            width = Smooth.textWidth(query, size);
+        }
+        if (typing && (int) (t * 2) % 2 == 0) {
+            g.fill(tx + width + 2, middle - size / 2, tx + width + 4, middle + size / 2,
+                    fade(0xFFFFFFFF, ease));
+        }
+    }
 
-        boolean selected = i < TABS.length && tab == i;
-        int grow = (int) (4 * s * hover[i]);
+    private boolean updateHover(int id, int[] b, boolean allowed, double mx, double my, float dt) {
+        boolean over = allowed && !closing && inside(b, mx, my);
+        if (over && !wasHovered[id]) play(SoundEvents.NOTE_BLOCK_HAT.value(), 1.8f, 0.25f);
+        wasHovered[id] = over;
+        hover[id] += ((over ? 1 : 0) - hover[id]) * Math.min(1, dt * 14);
+        return over;
+    }
+
+    private void drawBox(GuiGraphics g, int[] b, int id, boolean selected, float ease) {
+        int grow = (int) (4 * s * hover[id]);
         int radius = (int) (14 * s);
-        int alpha = selected ? 0xEE : 0x22 + (int) (0x2E * hover[i]);
-        int textColor = fade(selected ? 0xFF000000 : 0xFFFFFFFF, ease);
-        Smooth.rect(g, bx - grow, by, bw + grow * 2, bh, radius, fade((alpha << 24) | 0xFFFFFF, ease));
-        Smooth.outline(g, bx - grow, by, bw + grow * 2, bh, radius, fade(0x44FFFFFF, ease));
+        int alpha = selected ? 0xEE : 0x22 + (int) (0x2E * hover[id]);
+        Smooth.rect(g, b[0] - grow, b[1], b[2] + grow * 2, b[3], radius, fade((alpha << 24) | 0xFFFFFF, ease));
+        Smooth.outline(g, b[0] - grow, b[1], b[2] + grow * 2, b[3], radius, fade(0x44FFFFFF, ease));
+    }
 
+    private void drawTab(GuiGraphics g, int i, int y, double mx, double my, float dt, float ease) {
+        int[] b = tabRect(i, y);
+        updateHover(i, b, true, mx, my, dt);
+        boolean selected = tab == i;
+        drawBox(g, b, i, selected, ease);
+
+        int color = fade(selected ? 0xFF000000 : 0xFFFFFFFF, ease);
+        int middle = b[1] + b[3] / 2;
+        int icon = (int) (26 * s);
+        Icons.draw(g, i, b[0] + (int) (16 * s), middle - icon / 2, icon, color);
+        Smooth.text(g, TABS[i], b[0] + (int) (54 * s), middle, (int) (19 * s), color);
+    }
+
+    private void drawRow(GuiGraphics g, int row, int[] b, boolean overList,
+                         double mx, double my, float dt, float ease) {
+        int id = TABS.length + row;
+        updateHover(id, b, overList, mx, my, dt);
+        drawBox(g, b, id, false, ease);
+
+        int color = fade(0xFFFFFFFF, ease);
         int size = (int) (19 * s);
-        int middle = by + bh / 2;
-        if (i < TABS.length) {
-            int icon = (int) (26 * s);
-            Icons.draw(g, i, bx + (int) (16 * s), middle - icon / 2, icon, textColor);
-            Smooth.text(g, TABS[i], bx + (int) (54 * s), middle, size, textColor);
+        int middle = b[1] + b[3] / 2;
+
+        if ((tab == 0 && row > 0) || (tab == 2 && row == HUD.length)) {
+            center(g, label(row), b, size, color);
             return;
         }
 
-        int row = i - TABS.length;
-        if (tab == 0 && row > 0) {
-            center(g, row == 2 ? "Close"
-                    : "Target: " + (LeafMaceClient.mobsOnly ? "Mob Only" : "Player Only"),
-                    b, size, textColor);
-        } else if (tab == 2 && row == HUD.length) {
-            center(g, "Edit HUD", b, size, textColor);
-        } else if (tab == 1) {
+        Smooth.text(g, label(row), b[0] + (int) (20 * s), middle, size, color);
+        if (tab == 1) {
             Feature f = Feature.values()[row];
-            Smooth.text(g, f.label, bx + (int) (20 * s), middle, size, textColor);
             drawSwitch(g, featureKnob, row, f.enabled, b, dt, ease);
 
             String name = listening == f ? "..." : f.key == InputConstants.UNKNOWN
@@ -182,12 +255,28 @@ public class LeafMenuScreen extends Screen {
             Smooth.rect(g, k[0], k[1], k[2], k[3], (int) (10 * s),
                     fade(listening == f ? 0x88FFFFFF : 0x99000000, ease));
             Smooth.outline(g, k[0], k[1], k[2], k[3], (int) (10 * s), fade(0x88FFFFFF, ease));
-            center(g, name, k, (int) (16 * s), textColor);
+            center(g, name, k, (int) (16 * s), color);
         } else {
             Setting x = tab == 0 ? Setting.SOUNDS : HUD[row];
-            Smooth.text(g, x.label, bx + (int) (20 * s), middle, size, textColor);
             drawSwitch(g, settingKnob, x.ordinal(), x.on, b, dt, ease);
         }
+    }
+
+    private String label(int row) {
+        if (tab == 1) return Feature.values()[row].label;
+        if (tab == 2) return row == HUD.length ? "Edit HUD" : HUD[row].label;
+        if (row == 0) return Setting.SOUNDS.label;
+        if (row == 2) return "Close";
+        return "Target: " + (LeafMaceClient.mobsOnly ? "Mob Only" : "Player Only");
+    }
+
+    private List<Integer> visibleRows() {
+        List<Integer> list = new ArrayList<>();
+        String q = query.toLowerCase(Locale.ROOT).trim();
+        for (int i = 0; i < rows(); i++) {
+            if (label(i).toLowerCase(Locale.ROOT).contains(q)) list.add(i);
+        }
+        return list;
     }
 
     private void center(GuiGraphics g, String text, int[] b, int size, int color) {
@@ -221,30 +310,91 @@ public class LeafMenuScreen extends Screen {
         double mx = event.x() * scale, my = event.y() * scale;
         int y = panelY();
 
-        for (int i = 0; i < TABS.length + rows(); i++) {
-            int[] b = rect(i, y);
-            if (!inside(b, mx, my)) continue;
-            int row = i - TABS.length;
+        typing = inside(searchRect(y), mx, my);
+        if (typing) return true;
+
+        for (int i = 0; i < TABS.length; i++) {
+            if (!inside(tabRect(i, y), mx, my)) continue;
             play(SoundEvents.UI_BUTTON_CLICK.value(), 1.1f, 0.8f);
-            if (i < TABS.length) {
-                tab = i;
-            } else if (tab == 0) {
-                if (row == 0) Setting.SOUNDS.on = !Setting.SOUNDS.on;
-                if (row == 1) LeafMaceClient.mobsOnly = !LeafMaceClient.mobsOnly;
-                if (row == 2) onClose();
-            } else if (tab == 1) {
-                Feature f = Feature.values()[row];
-                if (inside(keyBox(b), mx, my)) listening = f;
-                else f.enabled = !f.enabled;
-            } else if (row == HUD.length) {
-                minecraft.setScreen(new HudEditScreen());
-            } else {
-                HUD[row].on = !HUD[row].on;
-            }
-            LeafMaceClient.save();
+            tab = i;
+            query = "";
+            scroll = scrollTarget = 0;
+            return true;
+        }
+
+        if (inside(listArea(y), mx, my)) {
+            pressed = true;
+            dragged = false;
+            pressX = mx;
+            pressY = my;
+            pressScroll = scrollTarget;
             return true;
         }
         return false;
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (!pressed) return false;
+        double my = event.y() * minecraft.getWindow().getGuiScale();
+        if (Math.abs(my - pressY) > 8 * s) dragged = true;
+        if (dragged) {
+            scrollTarget = pressScroll + (float) ((pressY - my) / s);
+            scrollTarget = Math.max(0, Math.min(scrollTarget, maxScroll(visibleRows().size())));
+            scroll = scrollTarget;
+        }
+        return true;
+    }
+
+    // A button activates on release, so dragging the list does not toggle it
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        if (!pressed || event.button() != 0) return false;
+        pressed = false;
+        if (dragged || closing) return true;
+
+        int y = panelY();
+        List<Integer> rows = visibleRows();
+        for (int n = 0; n < rows.size(); n++) {
+            int[] b = rowRect(n, y);
+            if (!inside(b, pressX, pressY)) continue;
+            click(rows.get(n), b);
+            return true;
+        }
+        return true;
+    }
+
+    private void click(int row, int[] b) {
+        play(SoundEvents.UI_BUTTON_CLICK.value(), 1.1f, 0.8f);
+        if (tab == 0) {
+            if (row == 0) Setting.SOUNDS.on = !Setting.SOUNDS.on;
+            if (row == 1) LeafMaceClient.mobsOnly = !LeafMaceClient.mobsOnly;
+            if (row == 2) onClose();
+        } else if (tab == 1) {
+            Feature f = Feature.values()[row];
+            if (inside(keyBox(b), pressX, pressY)) listening = f;
+            else f.enabled = !f.enabled;
+        } else if (row == HUD.length) {
+            minecraft.setScreen(new HudEditScreen());
+        } else {
+            HUD[row].on = !HUD[row].on;
+        }
+        LeafMaceClient.save();
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        scrollTarget -= (float) scrollY * STEP;
+        scrollTarget = Math.max(0, Math.min(scrollTarget, maxScroll(visibleRows().size())));
+        return true;
+    }
+
+    @Override
+    public boolean charTyped(CharacterEvent event) {
+        if (!typing || listening != null || query.length() >= 24) return false;
+        query += new String(Character.toChars(event.codepoint()));
+        scroll = scrollTarget = 0;
+        return true;
     }
 
     @Override
@@ -257,6 +407,17 @@ public class LeafMenuScreen extends Screen {
         }
         if (LeafMaceClient.menuKey.matches(event)) {
             onClose();
+            return true;
+        }
+        if (typing) {
+            if (event.key() == InputConstants.KEY_BACKSPACE && !query.isEmpty()) {
+                query = query.substring(0, query.length() - 1);
+                scroll = scrollTarget = 0;
+            }
+            if (event.isEscape()) {
+                typing = false;
+                query = "";
+            }
             return true;
         }
         return super.keyPressed(event);
@@ -274,6 +435,7 @@ public class LeafMenuScreen extends Screen {
         if (!closing) play(SoundEvents.AMETHYST_BLOCK_CHIME, 0.8f, 0.6f);
         closing = true;
         listening = null;
+        typing = false;
     }
 
     @Override
@@ -281,13 +443,27 @@ public class LeafMenuScreen extends Screen {
         return false;
     }
 
-    private int[] rect(int i, int y) {
-        if (i < TABS.length) {
-            return new int[]{px + (int) (22 * s), y + (int) ((108 + i * 68) * s),
-                    (int) (164 * s), (int) (54 * s)};
-        }
-        return new int[]{px + (int) (232 * s), y + (int) ((102 + (i - TABS.length) * 54) * s),
+    private int[] tabRect(int i, int y) {
+        return new int[]{px + (int) (22 * s), y + (int) ((108 + i * 68) * s),
+                (int) (164 * s), (int) (54 * s)};
+    }
+
+    private int[] searchRect(int y) {
+        return new int[]{px + (int) (232 * s), y + (int) (97 * s), (int) (462 * s), (int) (36 * s)};
+    }
+
+    private int[] listArea(int y) {
+        return new int[]{px + (int) (222 * s), y + (int) (LIST_TOP * s),
+                (int) (488 * s), (int) ((LIST_BOTTOM - LIST_TOP) * s)};
+    }
+
+    private int[] rowRect(int n, int y) {
+        return new int[]{px + (int) (232 * s), y + (int) ((LIST_TOP + 2 + n * STEP - scroll) * s),
                 (int) (462 * s), (int) (46 * s)};
+    }
+
+    private float maxScroll(int count) {
+        return Math.max(0, count * STEP - 4 - (LIST_BOTTOM - LIST_TOP));
     }
 
     private int[] keyBox(int[] b) {
